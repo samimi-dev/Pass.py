@@ -2,7 +2,7 @@
 
 **Zero-Knowledge Offline Encrypted Password Manager for Windows**
 
-`Version 1.1.0` · `Python 3.9+` · `Windows 10 / 11` · `AES-256-GCM & PBKDF2-HMAC-SHA256`
+`Version 1.2.0` · `Python 3.9+` · `Windows 10 / 11` · `AES-256-GCM & PBKDF2-HMAC-SHA256`
 
 ---
 
@@ -84,14 +84,16 @@
 - **Session & Brute-Force Protection**: Exponential cooldown after repeated failed unlock or OTP attempts, configurable inactivity auto-lock, automatic clipboard scrubbing, and full dialog/memory cleanup upon locking or exit.
 
 ### Organization & Interface
-- **Multi-Person Profiles**: Manage separate credential profiles with custom circular avatars (`PNG`, `JPG/JPEG`, `GIF`).
-- **Service Logos & Categories**: Automatic domain-based logo matching, reusable custom **Default Logos**, ordered categories (`General`, `Work & Dev`, `Social Media`, `Email & Messaging`, `Media & Learning`, `Bank & Finance`, `Shopping`, `Game`, `Government`), favorites, and sorting.
+- **Multi-Person Profiles**: Separate credential profiles with circular avatars (`PNG`, `JPG/JPEG`, `GIF`).
+- **Flexible Credentials & Phone/OTP Support**: Supports `Username`, optional `Password` (for phone/OTP accounts), `Phone Number`, and `Email` (`None`, `Same as Username`, or `Custom`).
+- **Service Logos & Categories**: Automatic domain-keyword logo matching, editable reusable **Default Logos**, ordered categories, favorites, and sorting.
+- **Responsive Workspace & Search**: Field search (`All Fields`, `Title`, `Website`, `Username`, `Phone`, `Email`, `Category`, `Tags`, `Notes`), direct **Open Link** (`http`/`https`), quick **Show/Copy** controls, and animated toast alerts.
 - **Password Tools & Themes**: Cryptographic random password generator (`secrets`), real-time strength bar, and smooth Light/Dark theme switching.
 
-### Recovery & Backups
-- **Email Password Recovery**: 16-character **Personal Recovery Key** (`XXXX-XXXX-XXXX-XXXX`) with optional **Google Gmail SMTP 6-Digit OTP** verification.
-- **Local Backups**: Manual and automatic SQLite online backups saved to a configurable folder (retains the latest 15 snapshots).
-- **Optional E2EE Sync**: Client-side encrypted push/pull snapshots for self-hosted compatible sync endpoints.
+### Import, Export, Recovery & Backups
+- **Browser Import & Excel Export**: Auto-detecting import from **Chrome**, **Edge**, **Firefox** (`.csv`), or **Pass.py** (`.xlsx`/`.csv`), and category-filtered export to **Excel (`.xlsx`)** or CSV.
+- **Email Password Recovery**: 16-character **Personal Recovery Key** (`XXXX-XXXX-XXXX-XXXX`) with optional **Google Gmail SMTP 6-Digit OTP**.
+- **Local & E2EE Backups**: Automatic/manual local SQLite backups (retains latest 15) and optional client-side encrypted sync.
 
 ---
 
@@ -111,6 +113,7 @@ Pass.py/
     ├── calendar_picker.py      # Date picker dialog
     ├── dialogs_entries.py      # Entry, category, logo, people & generator dialogs
     ├── dialogs_security.py     # Settings, password recovery & About dialog
+    ├── dialogs_transfer.py     # Browser import & category-filtered Excel/CSV export UI
     ├── icons.py                # Image cache & circular avatar renderer
     ├── image_validator.py      # PNG/JPG/GIF validation, Win32 GDI+ support & domain matching
     ├── password_generator.py   # Random password generator & strength evaluator
@@ -122,6 +125,7 @@ Pass.py/
     ├── strength_bar.py         # Password strength bar widget
     ├── theme.py                # Light/Dark palettes & color interpolation
     ├── theme_switch.py         # Day/Night theme toggle widget
+    ├── transfer_service.py     # Pure-Python Chrome/Edge/Firefox CSV & OOXML .xlsx engine
     └── windows_auth.py         # Win32 LogonUserW & DPAPI bindings
 ```
 
@@ -155,7 +159,7 @@ build_portable.bat
 
 The script verifies Python and Tkinter, installs `cryptography`, `pillow`, and `pyinstaller`, embeds the application icon and Windows version metadata (`--onedir --noupx`), and creates:
 - Portable folder: **`dist\Pass\Pass.exe`**
-- Ready-to-distribute archive: **`dist\Pass-v1.1.0-Windows-Portable.zip`**
+- Ready-to-distribute archive: **`dist\Pass-v1.2.0-Windows-Portable.zip`**
 
 Manual command:
 ```bat
@@ -169,9 +173,9 @@ python -m PyInstaller --noconfirm --clean --onedir --noupx --windowed --name Pas
 
 1. **Create Your Vault**: Choose either a **Custom Master Password** or your **Windows Account Password**.
 2. **Set Up Profiles**: Open **Manage People** in the sidebar to add profiles and upload circular avatars.
-3. **Add Credentials**: Click **+ Add New Password**, enter credentials, and pick or upload a site logo.
-4. **Configure Recovery**: Under **Settings -> Login & Security**, add a Recovery Email (and optional Gmail App Password for 6-digit OTP) and save your **16-character Recovery Key** offline.
-5. **Back Up Regularly**: Configure your **Local Backup Folder** under **Settings -> Backup & Sync**.
+3. **Add Credentials**: Click **Add New Password** at the top of the sidebar, choose a Person, fill fields (leave Password empty for phone/OTP logins), and pick or upload a logo.
+4. **Configure Recovery**: Under **Settings -> Login & Security**, add a Recovery Email and save your **16-character Recovery Key** offline.
+5. **Back Up or Import/Export**: Use **Import / Export** for browser migration/Excel backups, and configure **Local Backup Folder** under **Settings -> Backup & Sync**.
 
 ---
 
@@ -193,8 +197,12 @@ vault_data/
 
 ## Troubleshooting
 
-- **`build_portable.bat` fails or Windows Defender flags `Pass.exe`**: Ensure Python 3.9+ was installed with **Add python.exe to PATH** and **tcl/tk and IDLE**. Unsigned PyInstaller executables that call Win32 `LogonUserW`/`DPAPI` APIs can occasionally trigger heuristic (`!ml`) false positives in Windows Defender; building with `--onedir --noupx` minimizes this, or you can run directly from source via `python Pass.py`.
-- **Gmail OTP fails to send**: Enable **2-Step Verification** on your Google Account and use a generated 16-character **App Password** instead of your regular Gmail password.
+- **Python or Tkinter error when running `build_portable.bat`**:
+  Install Python 3.9+ and make sure **Add python.exe to PATH** and **tcl/tk and IDLE** are checked.
+- **Windows Defender warns about `Pass.exe`**:
+  Unsigned PyInstaller apps using Windows login/encryption APIs can sometimes trigger a false warning. If blocked, allow the file in Windows Security or run from source with `python Pass.py`.
+- **Gmail OTP fails to send**:
+  Turn on **2-Step Verification** on your Google Account and enter a 16-character **App Password** instead of your normal Gmail password.
 
 ---
 

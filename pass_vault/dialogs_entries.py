@@ -43,12 +43,39 @@ class VaultEntryDialogsMixin:
             ).pack(fill="x", ipady=6)
             return var
 
-        v_title = add_field("Title *", existing["title"] if existing else "")
-        v_site = add_field("Website", existing.get("site_url", "") if existing else "")
+        top_grid = tk.Frame(frame, bg=self._c("surface"))
+        top_grid.pack(fill="x", pady=(0, 4))
+        top_grid.columnconfigure(0, weight=0, minsize=96)
+        top_grid.columnconfigure(1, weight=1)
 
-        tk.Label(frame, text="Site Logo (PNG, JPG, JPEG, GIF)", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").pack(fill="x", pady=(8, 2))
-        logo_row = tk.Frame(frame, bg=self._c("surface"))
-        logo_row.pack(fill="x")
+        def add_inline_field(row_idx: int, lbl: str, initial: str = "") -> tk.StringVar:
+            tk.Label(
+                top_grid,
+                text=lbl,
+                font=(FONT_UI, 9, "bold"),
+                bg=self._c("surface"),
+                fg=self._c("text"),
+                anchor="w",
+            ).grid(row=row_idx, column=0, sticky="w", padx=(0, 8), pady=4)
+            var = tk.StringVar(value=initial)
+            tk.Entry(
+                top_grid,
+                textvariable=var,
+                font=(FONT_UI, 10),
+                bg=self._c("surface_alt"),
+                fg=self._c("text"),
+                insertbackground=self._c("primary"),
+                relief="flat",
+            ).grid(row=row_idx, column=1, sticky="ew", ipady=5, pady=4)
+            return var
+
+        # Row 0: Website
+        v_site = add_inline_field(0, "Website", existing.get("site_url", "") if existing else "")
+
+        # Row 1: Site Logo
+        tk.Label(top_grid, text="Site Logo", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=4)
+        logo_row = tk.Frame(top_grid, bg=self._c("surface"))
+        logo_row.grid(row=1, column=1, sticky="ew", pady=4)
 
         def _build_logo_options() -> List[Tuple[str, str]]:
             return [
@@ -83,7 +110,7 @@ class VaultEntryDialogsMixin:
                 selected_key,
                 custom_logo_state["b64"],
                 self.custom_logos,
-                size=36,
+                size=32,
                 custom_logo_file=custom_logo_state["file"],
             )
             badge.pack()
@@ -95,6 +122,38 @@ class VaultEntryDialogsMixin:
 
         logo_combo.bind("<<ComboboxSelected>>", on_logo_combo_selected)
         refresh_logo_preview()
+
+        # Row 2: Person (after Site Logo)
+        tk.Label(top_grid, text="Person", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=4)
+        person_row = tk.Frame(top_grid, bg=self._c("surface"))
+        person_row.grid(row=2, column=1, sticky="ew", pady=4)
+        person_names = [p["name"] for p in self.people]
+        person_combo = ttk.Combobox(person_row, values=person_names, state="readonly")
+        default_pid = (
+            self.filter_person
+            if (self.filter_person != "all" and any(p["id"] == self.filter_person for p in self.people))
+            else self.people[0]["id"]
+        )
+        cur_pid = existing.get("person_id", default_pid) if existing else default_pid
+        person_combo.current(next((i for i, p in enumerate(self.people) if p["id"] == cur_pid), 0))
+        person_avatar_lbl = tk.Label(person_row, bg=self._c("surface"))
+        person_avatar_lbl.pack(side="left", padx=(0, 8))
+        person_combo.pack(side="left", fill="x", expand=True)
+
+        def refresh_entry_person_avatar(*_args: Any) -> None:
+            idx = person_combo.current()
+            sel_person = self.people[idx] if 0 <= idx < len(self.people) else (self.people[0] if self.people else None)
+            av_img = self.logos.get_person_avatar_photo(sel_person, size=26, fallback_ui_icon="user")
+            if av_img is not None:
+                person_avatar_lbl.configure(image=av_img)
+                person_avatar_lbl._img_ref = av_img
+
+        person_combo.bind("<<ComboboxSelected>>", refresh_entry_person_avatar)
+        refresh_entry_person_avatar()
+
+        # Row 3 & Row 4: Title * and Username
+        v_title = add_inline_field(3, "Title *", existing["title"] if existing else "")
+        v_user = add_inline_field(4, "Username", existing.get("username", "") if existing else "")
 
         def pick_custom_logo() -> None:
             path = filedialog.askopenfilename(
@@ -145,39 +204,133 @@ class VaultEntryDialogsMixin:
         self._btn(logo_row, icon_name="image", text="  Upload", command=pick_custom_logo, font=(FONT_UI, 9), bg=self._c("surface_alt"), fg=self._c("text"), relief="flat", padx=8, pady=4, cursor="hand2").pack(side="left", padx=(6, 0))
         tk.Button(logo_row, text="Clear", command=clear_custom_logo, font=(FONT_UI, 9), bg=self._c("surface_alt"), fg=self._c("text"), relief="flat", padx=8, pady=4, cursor="hand2").pack(side="left", padx=(4, 0))
 
-        v_user = add_field("Username", existing.get("username", "") if existing else "")
-        v_is_email = tk.BooleanVar(value=existing.get("username_is_email", False) if existing else False)
+        tk.Label(frame, text="Phone Number", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").pack(fill="x", pady=(6, 2))
+        if existing:
+            default_phone_mode = existing.get("phone_mode") or (
+                "custom" if str(existing.get("phone") or "").strip() else "none"
+            )
+        else:
+            default_phone_mode = "none"
+        v_phone_mode = tk.StringVar(value=default_phone_mode)
 
-        email_container = tk.Frame(frame, bg=self._c("surface"))
-        tk.Label(email_container, text="Email", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").pack(fill="x", pady=(6, 2))
-        v_email = tk.StringVar(value=existing.get("email", "") if existing else "")
-        tk.Entry(email_container, textvariable=v_email, font=(FONT_UI, 10), bg=self._c("surface_alt"), fg=self._c("text"), relief="flat").pack(fill="x", ipady=6)
+        phone_radio_row = tk.Frame(frame, bg=self._c("surface"))
+        phone_radio_row.pack(fill="x", pady=(0, 4))
 
-        def sync_email_visibility() -> None:
-            if v_is_email.get():
-                email_container.pack_forget()
-            else:
-                email_container.pack(fill="x", after=chk_email)
-
-        chk_email = tk.Checkbutton(
-            frame,
-            text="Username is the same as Email",
-            variable=v_is_email,
-            command=sync_email_visibility,
-            font=(FONT_UI, 9),
-            bg=self._c("surface"),
-            fg=self._c("text"),
-            activebackground=self._c("surface"),
-            activeforeground=self._c("text"),
-            selectcolor=self._c("surface_alt"),
-            highlightthickness=0,
-            anchor="w",
+        v_phone = tk.StringVar(
+            value=(existing.get("phone", "") if (existing and default_phone_mode == "custom") else "")
         )
-        chk_email.pack(fill="x", pady=(6, 2))
-        if not v_is_email.get():
-            email_container.pack(fill="x")
+        phone_entry = tk.Entry(
+            frame,
+            textvariable=v_phone,
+            font=(FONT_UI, 10),
+            bg=self._c("surface_alt"),
+            fg=self._c("text"),
+            disabledbackground=self._c("bg"),
+            disabledforeground=self._c("muted"),
+            insertbackground=self._c("primary"),
+            relief="flat",
+        )
 
-        tk.Label(frame, text="Password *", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").pack(fill="x", pady=(8, 2))
+        def sync_phone_state() -> None:
+            is_custom = v_phone_mode.get() == "custom"
+            phone_entry.configure(
+                state="normal" if is_custom else "disabled",
+                bg=self._c("surface_alt") if is_custom else self._c("bg"),
+            )
+
+        for opt_label, opt_val in [
+            ("No Phone", "none"),
+            ("Same as Username", "same_as_username"),
+            ("Custom Phone", "custom"),
+        ]:
+            tk.Radiobutton(
+                phone_radio_row,
+                text=opt_label,
+                variable=v_phone_mode,
+                value=opt_val,
+                command=sync_phone_state,
+                font=(FONT_UI, 9),
+                bg=self._c("surface"),
+                fg=self._c("text"),
+                activebackground=self._c("surface"),
+                activeforeground=self._c("text"),
+                selectcolor=self._c("surface_alt"),
+                highlightthickness=0,
+                bd=0,
+                padx=4,
+                pady=2,
+                anchor="w",
+                cursor="hand2",
+            ).pack(side="left", padx=(0, 12))
+
+        phone_entry.pack(fill="x", ipady=6)
+        sync_phone_state()
+
+        tk.Label(frame, text="Email", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").pack(fill="x", pady=(8, 2))
+        if existing:
+            default_email_mode = existing.get("email_mode") or (
+                "same_as_username"
+                if existing.get("username_is_email")
+                else ("custom" if str(existing.get("email") or "").strip() else "none")
+            )
+        else:
+            default_email_mode = "custom"
+        v_email_mode = tk.StringVar(value=default_email_mode)
+
+        email_radio_row = tk.Frame(frame, bg=self._c("surface"))
+        email_radio_row.pack(fill="x", pady=(0, 4))
+
+        v_email = tk.StringVar(
+            value=(existing.get("email", "") if (existing and default_email_mode == "custom") else "")
+        )
+        email_entry = tk.Entry(
+            frame,
+            textvariable=v_email,
+            font=(FONT_UI, 10),
+            bg=self._c("surface_alt"),
+            fg=self._c("text"),
+            disabledbackground=self._c("bg"),
+            disabledforeground=self._c("muted"),
+            insertbackground=self._c("primary"),
+            relief="flat",
+        )
+
+        def sync_email_state() -> None:
+            is_custom = v_email_mode.get() == "custom"
+            email_entry.configure(
+                state="normal" if is_custom else "disabled",
+                bg=self._c("surface_alt") if is_custom else self._c("bg"),
+            )
+
+        for opt_label, opt_val in [
+            ("No Email", "none"),
+            ("Same as Username", "same_as_username"),
+            ("Custom Email", "custom"),
+        ]:
+            tk.Radiobutton(
+                email_radio_row,
+                text=opt_label,
+                variable=v_email_mode,
+                value=opt_val,
+                command=sync_email_state,
+                font=(FONT_UI, 9),
+                bg=self._c("surface"),
+                fg=self._c("text"),
+                activebackground=self._c("surface"),
+                activeforeground=self._c("text"),
+                selectcolor=self._c("surface_alt"),
+                highlightthickness=0,
+                bd=0,
+                padx=4,
+                pady=2,
+                anchor="w",
+                cursor="hand2",
+            ).pack(side="left", padx=(0, 12))
+
+        email_entry.pack(fill="x", ipady=6)
+        sync_email_state()
+
+        tk.Label(frame, text="Password (optional)", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").pack(fill="x", pady=(8, 2))
         pw_row = tk.Frame(frame, bg=self._c("surface"))
         pw_row.pack(fill="x")
         v_pw = tk.StringVar(value=existing.get("password", "") if existing else "")
@@ -201,7 +354,7 @@ class VaultEntryDialogsMixin:
         v_pw.trace_add("write", lambda *_: update_entry_strength(v_pw.get()))
         update_entry_strength(v_pw.get())
 
-        tk.Label(frame, text="Category & Person", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").pack(fill="x", pady=(10, 2))
+        tk.Label(frame, text="Category", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").pack(fill="x", pady=(10, 2))
         meta_row = tk.Frame(frame, bg=self._c("surface"))
         meta_row.pack(fill="x")
 
@@ -246,31 +399,7 @@ class VaultEntryDialogsMixin:
             ent.bind("<Return>", do_create)
             self._btn(pop, icon_name="plus", text="  Add Category", command=do_create, font=(FONT_UI, 9, "bold"), bg=self._c("primary"), fg=self._c("primary_fg"), activebackground=self._c("primary"), activeforeground=self._c("primary_fg"), relief="flat", pady=6).pack(fill="x", padx=16, pady=12)
 
-        self._btn(meta_row, icon_name="plus_green", text="  New", command=quick_add_category, font=(FONT_UI, 9, "bold"), bg=self._c("surface_alt"), fg=self._c("text"), relief="flat", padx=8, pady=4, cursor="hand2").pack(side="left", padx=(4, 8))
-
-        person_names = [p["name"] for p in self.people]
-        person_combo = ttk.Combobox(meta_row, values=person_names, state="readonly")
-        default_pid = (
-            self.filter_person
-            if (self.filter_person != "all" and any(p["id"] == self.filter_person for p in self.people))
-            else self.people[0]["id"]
-        )
-        cur_pid = existing.get("person_id", default_pid) if existing else default_pid
-        person_combo.current(next((i for i, p in enumerate(self.people) if p["id"] == cur_pid), 0))
-        person_avatar_lbl = tk.Label(meta_row, bg=self._c("surface"))
-        person_avatar_lbl.pack(side="left", padx=(0, 6))
-        person_combo.pack(side="left", fill="x", expand=True)
-
-        def refresh_entry_person_avatar(*_args: Any) -> None:
-            idx = person_combo.current()
-            sel_person = self.people[idx] if 0 <= idx < len(self.people) else (self.people[0] if self.people else None)
-            av_img = self.logos.get_person_avatar_photo(sel_person, size=26, fallback_ui_icon="user")
-            if av_img is not None:
-                person_avatar_lbl.configure(image=av_img)
-                person_avatar_lbl._img_ref = av_img
-
-        person_combo.bind("<<ComboboxSelected>>", refresh_entry_person_avatar)
-        refresh_entry_person_avatar()
+        self._btn(meta_row, icon_name="plus_green", text="  New", command=quick_add_category, font=(FONT_UI, 9, "bold"), bg=self._c("surface_alt"), fg=self._c("text"), relief="flat", padx=8, pady=4, cursor="hand2").pack(side="left", padx=(6, 0))
 
         v_tags = add_field("Tags (comma separated)", ", ".join(existing.get("tags", [])) if existing else "")
 
@@ -324,8 +453,8 @@ class VaultEntryDialogsMixin:
         tk.Checkbutton(frame, text="Add to Favorites", variable=v_fav, font=(FONT_UI, 9), bg=self._c("surface"), fg=self._c("text"), activebackground=self._c("surface"), activeforeground=self._c("text"), selectcolor=self._c("surface_alt"), highlightthickness=0, anchor="w").pack(fill="x", pady=(8, 6))
 
         def save_action() -> None:
-            if not v_title.get().strip() or not v_pw.get():
-                messagebox.showwarning("Missing Information", "Please enter both Title and Password.", parent=dlg)
+            if not v_title.get().strip():
+                messagebox.showwarning("Missing Information", "Please enter a Title for this entry.", parent=dlg)
                 return
             if self.dek is None:
                 return
@@ -337,6 +466,8 @@ class VaultEntryDialogsMixin:
                 except ValueError:
                     messagebox.showwarning("Invalid Date", "Please use YYYY-MM-DD format or pick a date from the calendar.", parent=dlg)
                     return
+            chosen_phone_mode = v_phone_mode.get()
+            chosen_email_mode = v_email_mode.get()
             payload = {
                 "id": existing["id"] if existing else None,
                 "title": v_title.get(),
@@ -344,8 +475,11 @@ class VaultEntryDialogsMixin:
                 "logo_key": chosen_logo,
                 "custom_logo_file": custom_logo_state["file"],
                 "username": v_user.get(),
-                "username_is_email": v_is_email.get(),
-                "email": v_email.get(),
+                "phone_mode": chosen_phone_mode,
+                "phone": v_phone.get().strip() if chosen_phone_mode == "custom" else "",
+                "email_mode": chosen_email_mode,
+                "username_is_email": chosen_email_mode == "same_as_username",
+                "email": v_email.get().strip() if chosen_email_mode == "custom" else "",
                 "password": v_pw.get(),
                 "category": cat_combo.get(),
                 "person_id": self.people[person_combo.current()]["id"],
@@ -472,12 +606,72 @@ class VaultEntryDialogsMixin:
         save_btn.pack(fill="x")
 
     def open_custom_logos_manager(self) -> None:
-        dlg, frame, footer = self._create_scrollable_dialog("Custom Default Logos", 500, 540, has_footer=True)
+        dlg, frame, footer = self._create_scrollable_dialog("Custom Default Logos", 520, 560, has_footer=True)
         tk.Label(frame, text="Custom Default Logos (PNG, JPG, JPEG, GIF)", font=(FONT_UI, 12, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").pack(fill="x", pady=(0, 2))
-        tk.Label(frame, text=f"Saved in: {self.db.logos_dir}", font=(FONT_UI, 8), bg=self._c("surface"), fg=self._c("muted"), anchor="w", wraplength=440).pack(fill="x", pady=(0, 8))
+        tk.Label(frame, text=f"Saved in: {self.db.logos_dir}", font=(FONT_UI, 8), bg=self._c("surface"), fg=self._c("muted"), anchor="w", wraplength=460).pack(fill="x", pady=(0, 8))
 
         list_box = tk.Frame(frame, bg=self._c("surface"))
         list_box.pack(fill="x")
+        editing_logo: Dict[str, Any] = {"id": None, "file": ""}
+        v_label = tk.StringVar()
+        v_domain = tk.StringVar()
+        uploaded = {"mime": "", "b64": ""}
+
+        editor_head = tk.Frame(frame, bg=self._c("surface"))
+        mode_lbl = tk.Label(editor_head, text="Add Custom Default Logo", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("primary"), anchor="w")
+        mode_lbl.pack(side="left")
+
+        def refresh_preview_badge() -> None:
+            for w in preview_box.winfo_children():
+                w.destroy()
+            if uploaded["b64"]:
+                b = self.logos.create_badge_label(preview_box, "globe", uploaded["b64"], [], size=36)
+                b.pack()
+            elif editing_logo["id"]:
+                logos = self.db.list_custom_logos()
+                b = self.logos.create_badge_label(preview_box, f"custom:{editing_logo['id']}", "", logos, size=36, custom_logo_file=editing_logo["file"])
+                b.pack()
+
+        def reset_form() -> None:
+            editing_logo["id"] = None
+            editing_logo["file"] = ""
+            v_label.set("")
+            v_domain.set("")
+            uploaded["mime"] = ""
+            uploaded["b64"] = ""
+            mode_lbl.configure(text="Add Custom Default Logo")
+            cancel_edit_btn.pack_forget()
+            save_logo_btn.configure(text="  Save Default Logo")
+            status_lbl.configure(text="No image selected", fg=self._c("muted"))
+            refresh_preview_badge()
+            render_logos()
+
+        cancel_edit_btn = tk.Button(
+            editor_head,
+            text="Cancel Edit",
+            command=reset_form,
+            font=(FONT_UI, 8, "bold"),
+            bg=self._c("surface_alt"),
+            fg=self._c("muted"),
+            relief="flat",
+            padx=8,
+            pady=2,
+            cursor="hand2",
+        )
+
+        def start_edit(cl: Dict[str, str]) -> None:
+            editing_logo["id"] = cl["id"]
+            editing_logo["file"] = cl.get("file_name", "")
+            v_label.set(cl["label"])
+            v_domain.set(cl.get("domain", ""))
+            uploaded["mime"] = ""
+            uploaded["b64"] = ""
+            mode_lbl.configure(text=f"Edit Logo: {cl['label']}")
+            cancel_edit_btn.pack(side="right")
+            save_logo_btn.configure(text="  Save Changes")
+            status_lbl.configure(text="Current image kept (optional: choose a new one)", fg=self._c("text"))
+            refresh_preview_badge()
+            render_logos()
 
         def render_logos() -> None:
             for w in list_box.winfo_children():
@@ -487,7 +681,15 @@ class VaultEntryDialogsMixin:
                 tk.Label(list_box, text="No custom default logos saved yet.", font=(FONT_UI, 9), bg=self._c("surface"), fg=self._c("muted")).pack(pady=16)
                 return
             for cl in logos:
-                r = tk.Frame(list_box, bg=self._c("surface_alt"), padx=10, pady=8)
+                is_editing = editing_logo["id"] == cl["id"]
+                r = tk.Frame(
+                    list_box,
+                    bg=self._c("surface_alt"),
+                    highlightbackground=self._c("primary") if is_editing else self._c("border"),
+                    highlightthickness=1,
+                    padx=10,
+                    pady=8,
+                )
                 r.pack(fill="x", pady=4)
                 badge = self.logos.create_badge_label(
                     r,
@@ -499,12 +701,15 @@ class VaultEntryDialogsMixin:
                 )
                 badge.pack(side="left", padx=(0, 10))
                 tk.Label(r, text=f"{cl['label']} ({cl.get('domain') or 'manual'})", font=(FONT_UI, 10), bg=self._c("surface_alt"), fg=self._c("text"), anchor="w").pack(side="left", fill="x", expand=True)
-                self._btn(r, icon_name="trash", text="  Delete", command=lambda lid=cl["id"]: delete_logo(lid), font=(FONT_UI, 9), bg=self._c("danger"), fg="#FFFFFF", activebackground=self._c("danger"), activeforeground="#FFFFFF", relief="flat", padx=8, cursor="hand2").pack(side="right")
+                self._btn(r, icon_name="trash", text="  Delete", command=lambda lid=cl["id"]: delete_logo(lid), font=(FONT_UI, 9), bg=self._c("danger"), fg="#FFFFFF", activebackground=self._c("danger"), activeforeground="#FFFFFF", relief="flat", padx=8, cursor="hand2").pack(side="right", padx=(6, 0))
+                self._btn(r, icon_name="edit", text="  Edit", command=lambda item=cl: start_edit(item), font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), relief="flat", padx=8, cursor="hand2").pack(side="right")
 
         def delete_logo(lid: str) -> None:
             if self.dek is None:
                 return
             self.db.delete_custom_logo(lid, self.dek)
+            if editing_logo["id"] == lid:
+                reset_form()
             self.reload_data()
             self.refresh_entry_list()
             self.render_detail_pane()
@@ -513,14 +718,22 @@ class VaultEntryDialogsMixin:
         render_logos()
 
         tk.Frame(frame, bg=self._c("border"), height=1).pack(fill="x", pady=12)
-        v_label = tk.StringVar()
-        v_domain = tk.StringVar()
-        uploaded = {"mime": "", "b64": ""}
+        editor_head.pack(fill="x", pady=(0, 6))
 
         tk.Label(frame, text="Logo Name *", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").pack(fill="x")
-        tk.Entry(frame, textvariable=v_label, font=(FONT_UI, 10), bg=self._c("surface_alt"), fg=self._c("text"), relief="flat").pack(fill="x", ipady=6, pady=(2, 6))
-        tk.Label(frame, text="Domain Keyword (e.g. mybank.ir)", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").pack(fill="x")
-        tk.Entry(frame, textvariable=v_domain, font=(FONT_UI, 10), bg=self._c("surface_alt"), fg=self._c("text"), relief="flat").pack(fill="x", ipady=6, pady=(2, 8))
+        tk.Entry(frame, textvariable=v_label, font=(FONT_UI, 10), bg=self._c("surface_alt"), fg=self._c("text"), insertbackground=self._c("primary"), relief="flat").pack(fill="x", ipady=6, pady=(2, 6))
+        tk.Label(frame, text="Domain Keyword (e.g. mybank.ir, portal)", font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").pack(fill="x")
+        tk.Entry(frame, textvariable=v_domain, font=(FONT_UI, 10), bg=self._c("surface_alt"), fg=self._c("text"), insertbackground=self._c("primary"), relief="flat").pack(fill="x", ipady=6, pady=(2, 2))
+        tk.Label(
+            frame,
+            text="Used to auto-select this logo whenever an entry's Website or Title matches these comma-separated keywords.",
+            font=(FONT_UI, 8),
+            bg=self._c("surface"),
+            fg=self._c("muted"),
+            wraplength=460,
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", pady=(0, 8))
 
         def pick_file() -> None:
             path = filedialog.askopenfilename(title="Select Default Logo (PNG, JPG, JPEG, GIF)", filetypes=[("Allowed Images", "*.png *.jpg *.jpeg *.gif")], parent=dlg)
@@ -531,31 +744,48 @@ class VaultEntryDialogsMixin:
                 uploaded["mime"] = mime
                 uploaded["b64"] = b64
                 status_lbl.configure(text=f"Ready: {os.path.basename(path)}", fg=self._c("text"))
+                refresh_preview_badge()
             except Exception as exc:
                 messagebox.showerror("Invalid Image", str(exc), parent=dlg)
 
         def save_logo() -> None:
-            if not uploaded["b64"]:
-                messagebox.showwarning("Missing Image", "Please select a PNG, JPG, JPEG, or GIF image first.", parent=dlg)
-                return
             try:
-                self.db.add_custom_logo(v_label.get(), v_domain.get(), uploaded["mime"], uploaded["b64"])
-                v_label.set("")
-                v_domain.set("")
-                uploaded["b64"] = ""
-                status_lbl.configure(text="Saved!", fg=self._c("primary"))
-                self.reload_data()
-                render_logos()
+                if editing_logo["id"] is not None:
+                    self.db.update_custom_logo(
+                        editing_logo["id"],
+                        v_label.get(),
+                        v_domain.get(),
+                        mime_type=uploaded["mime"],
+                        data_b64=uploaded["b64"],
+                    )
+                    reset_form()
+                    self.reload_data()
+                    self.refresh_entry_list()
+                    self.render_detail_pane()
+                    status_lbl.configure(text="Updated!", fg=self._c("primary"))
+                else:
+                    if not uploaded["b64"]:
+                        messagebox.showwarning("Missing Image", "Please select a PNG, JPG, JPEG, or GIF image first.", parent=dlg)
+                        return
+                    self.db.add_custom_logo(v_label.get(), v_domain.get(), uploaded["mime"], uploaded["b64"])
+                    reset_form()
+                    self.reload_data()
+                    self.refresh_entry_list()
+                    self.render_detail_pane()
+                    status_lbl.configure(text="Saved!", fg=self._c("primary"))
             except Exception as exc:
                 messagebox.showerror("Error", str(exc), parent=dlg)
 
         pick_row = tk.Frame(frame, bg=self._c("surface"))
         pick_row.pack(fill="x", pady=(2, 4))
+        preview_box = tk.Frame(pick_row, bg=self._c("surface"))
+        preview_box.pack(side="left", padx=(0, 8))
         self._btn(pick_row, icon_name="image", text="  Choose Image", command=pick_file, font=(FONT_UI, 9), bg=self._c("surface_alt"), fg=self._c("text"), relief="flat", padx=12, pady=7, cursor="hand2").pack(side="left")
         status_lbl = tk.Label(pick_row, text="No image selected", font=(FONT_UI, 9), bg=self._c("surface"), fg=self._c("muted"), anchor="w")
         status_lbl.pack(side="left", fill="x", expand=True, padx=(10, 0))
 
-        self._btn(footer, icon_name="save", text="  Save Default Logo", command=save_logo, font=(FONT_UI, 10, "bold"), bg=self._c("primary"), fg=self._c("primary_fg"), activebackground=self._c("primary"), activeforeground=self._c("primary_fg"), relief="flat", pady=9, cursor="hand2").pack(fill="x")
+        save_logo_btn = self._btn(footer, icon_name="save", text="  Save Default Logo", command=save_logo, font=(FONT_UI, 10, "bold"), bg=self._c("primary"), fg=self._c("primary_fg"), activebackground=self._c("primary"), activeforeground=self._c("primary_fg"), relief="flat", pady=9, cursor="hand2")
+        save_logo_btn.pack(fill="x")
 
     def open_people_manager(self) -> None:
         dlg, frame, footer = self._create_scrollable_dialog("Manage People", 490, 540, has_footer=True)

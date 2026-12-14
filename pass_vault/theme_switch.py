@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Graphical rounded Light/Dark Day-Night theme switcher widget."""
 
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from .icons import IconLibrary
 from .theme import APP_VERSION, FONT_UI, ThemeManager

@@ -3,10 +3,12 @@
 
 import threading
 import time
+import webbrowser
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .dialogs_entries import VaultEntryDialogsMixin
 from .dialogs_security import VaultSecurityDialogsMixin
+from .dialogs_transfer import VaultTransferDialogsMixin
 from .icons import IconLibrary
 from .recovery import RecoveryEmailService
 from .repository import VaultRepository
@@ -15,6 +17,7 @@ from .security import SecurityService
 from .strength_bar import PasswordStrengthBar
 from .theme import FONT_MONO, FONT_UI, ThemeManager
 from .theme_switch import ThemeSwitchWidget
+from .transfer_service import VaultTransferService
 from .windows_auth import WindowsAuthService
 
 try:
@@ -30,7 +33,7 @@ except ImportError:
 _TK_BASE = tk.Tk if HAS_TKINTER and tk is not None else object
 
 
-class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):  # type: ignore[misc]
+class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, VaultTransferDialogsMixin, _TK_BASE):  # type: ignore[misc]
     """Pure Python OOP Desktop Application for Pass.py."""
 
     def __init__(self) -> None:
@@ -66,6 +69,10 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
         self._secret_toggle_btn: Optional[Any] = None
         self._secret_raw_val: str = ""
         self._last_copied_secret: str = ""
+        self._toast_win: Optional[Any] = None
+        self._toast_job: Optional[str] = None
+        self._toast_anim_job: Optional[str] = None
+        self._detail_compact_buttons = False
 
         app_icon = self.logos.get_app_icon()
         if app_icon is not None:
@@ -75,7 +82,7 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
         self.filter_favorites = False
         self.filter_person = "all"
         self.filter_category = "all"
-        self.filter_tag = "all"
+        self.search_scope = "all"
         self.sort_by = "updated_desc"
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *_: self._on_search_changed())
@@ -226,6 +233,21 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
             fieldbackground=[("readonly", self._c("surface_alt"))],
             foreground=[("readonly", self._c("text"))],
         )
+        style.configure(
+            "Vertical.TScrollbar",
+            troughcolor=self._c("bg"),
+            background=self._c("border"),
+            darkcolor=self._c("border"),
+            lightcolor=self._c("border"),
+            arrowcolor=self._c("text"),
+            bordercolor=self._c("bg"),
+            width=13,
+            gripcount=0,
+        )
+        style.map(
+            "Vertical.TScrollbar",
+            background=[("active", self._c("primary")), ("pressed", self._c("primary"))],
+        )
 
     def _mark_activity(self, _event: Any = None) -> None:
         self.last_activity = time.monotonic()
@@ -257,6 +279,7 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
                     child.destroy()
                 except Exception:
                     pass
+        self._hide_toast()
         self._clear_secret_clipboard()
         self._secret_raw_val = ""
         self._secret_val_lbl = None
@@ -761,7 +784,7 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
             text_val = "" if self.sidebar_collapsed else f"  {label}"
             btn_pady = 10 if self.sidebar_collapsed else 7
             pack_pady = 5 if self.sidebar_collapsed else 2
-            self._btn(
+            btn_w = self._btn(
                 parent_box,
                 icon_name=icon_key,
                 custom_image=custom_image,
@@ -776,7 +799,28 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
                 padx=10,
                 pady=btn_pady,
                 cursor="hand2",
-            ).pack(fill="x", padx=(6 + indent, 6), pady=pack_pady)
+            )
+            btn_w.pack(fill="x", padx=(6 + indent, 6), pady=pack_pady)
+
+        # 0. Add New Password (above All Passwords)
+        add_btn = self._btn(
+            sb_body,
+            icon_name="plus",
+            text="" if self.sidebar_collapsed else "  Add New Password",
+            compound="center" if self.sidebar_collapsed else "left",
+            command=lambda: self.open_entry_dialog(None),
+            anchor="center" if self.sidebar_collapsed else "w",
+            font=(FONT_UI, 9, "bold"),
+            bg=self._c("primary"),
+            fg=self._c("primary_fg"),
+            activebackground=self._c("primary"),
+            activeforeground=self._c("primary_fg"),
+            relief="flat",
+            padx=10,
+            pady=9 if self.sidebar_collapsed else 8,
+            cursor="hand2",
+        )
+        add_btn.pack(fill="x", padx=6, pady=(2, 8))
 
         # 1. All Passwords (+ Smooth Animated People Sub-menu, open by default)
         if not self.sidebar_collapsed:
@@ -869,10 +913,11 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
             pady=10 if self.sidebar_collapsed else 8,
         )
 
-        # 3. Generator -> Categories -> Default Logos -> Settings
+        # 3. Generator -> Categories -> Default Logos -> Import / Export -> Settings -> About
         nav_btn(sb_body, "Generator", "wand", lambda: self._open_sidebar_dialog("generator", self.open_generator_dialog), self.active_sidebar_item == "generator")
         nav_btn(sb_body, "Categories", "folder", lambda: self._open_sidebar_dialog("categories", self.open_categories_manager), self.active_sidebar_item == "categories")
         nav_btn(sb_body, "Default Logos", "image", lambda: self._open_sidebar_dialog("logos", self.open_custom_logos_manager), self.active_sidebar_item == "logos")
+        nav_btn(sb_body, "Import / Export", "transfer", lambda: self._open_sidebar_dialog("transfer", self.open_transfer_dialog), self.active_sidebar_item == "transfer")
         nav_btn(sb_body, "Settings", "settings", lambda: self._open_sidebar_dialog("settings", self.open_settings_dialog), self.active_sidebar_item == "settings")
         nav_btn(sb_body, "About", "info", lambda: self._open_sidebar_dialog("about", self.open_about_dialog), self.active_sidebar_item == "about")
 
@@ -914,7 +959,9 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
             cur_h = int(round(start_h + (end_h - start_h) * eased))
             clip.configure(height=max(0, cur_h))
             if self._sb_canvas is not None and self._sb_canvas.winfo_exists():
-                self._sb_canvas.configure(scrollregion=self._sb_canvas.bbox("all"))
+                sync_cb = getattr(self._sb_canvas, "_sync_scroll_layout", None)
+                if callable(sync_cb):
+                    sync_cb()
             if idx < steps:
                 self._people_anim_job = self.after(14, lambda: _step(idx + 1))
             else:
@@ -922,7 +969,9 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
                 if not expand:
                     clip.pack_forget()
                 if self._sb_canvas is not None and self._sb_canvas.winfo_exists():
-                    self._sb_canvas.configure(scrollregion=self._sb_canvas.bbox("all"))
+                    sync_cb = getattr(self._sb_canvas, "_sync_scroll_layout", None)
+                    if callable(sync_cb):
+                        sync_cb()
 
         _step(1)
 
@@ -987,21 +1036,6 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
         )
         self.active_person_lbl.pack(side="left", fill="x", expand=True)
 
-        self._btn(
-            top,
-            icon_name="plus",
-            text="  Add New Password",
-            command=lambda: self.open_entry_dialog(None),
-            font=(FONT_UI, 10, "bold"),
-            bg=self._c("primary"),
-            fg=self._c("primary_fg"),
-            activebackground=self._c("primary"),
-            activeforeground=self._c("primary_fg"),
-            relief="flat",
-            pady=8,
-            cursor="hand2",
-        ).pack(fill="x", pady=(0, 10))
-
         search_box = tk.Frame(
             top,
             bg=self._c("surface_alt"),
@@ -1030,7 +1064,7 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
 
         self.search_placeholder_lbl = tk.Label(
             search_entry,
-            text="Search title, username, tags...",
+            text=self._search_placeholder_for_scope(),
             font=(FONT_UI, 9),
             bg=self._c("surface_alt"),
             fg=self._c("muted"),
@@ -1053,35 +1087,17 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
         if self.search_var.get():
             self.clear_search_btn.pack(side="right", padx=(4, 0))
 
-        filter_row = tk.Frame(top, bg=self._c("surface"))
-        filter_row.pack(fill="x", pady=(0, 6))
-
-        self.cat_combo = ttk.Combobox(filter_row, values=["All Categories"] + self.categories, state="readonly", width=16)
-        self.cat_combo.set(self.filter_category if self.filter_category in self.categories else "All Categories")
-        self.cat_combo.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        self.cat_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_combo_filter())
-
-        all_tags = sorted({t for item in self.entries for t in item.get("tags", [])})
-        self.tag_combo = ttk.Combobox(filter_row, values=["All Tags"] + all_tags, state="readonly", width=14)
-        self.tag_combo.set(self.filter_tag if self.filter_tag in all_tags else "All Tags")
-        self.tag_combo.pack(side="left", fill="x", expand=True)
-        self.tag_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_combo_filter())
-
-        sort_row = tk.Frame(top, bg=self._c("surface"))
-        sort_row.pack(fill="x")
-        sort_icon = self._icon("sort")
-        if sort_icon is not None:
-            si_lbl = tk.Label(sort_row, image=sort_icon, bg=self._c("surface"))
-            si_lbl._img_ref = sort_icon
-            si_lbl.pack(side="left", padx=(0, 4))
-        tk.Label(
-            sort_row,
-            text="Sort:",
-            font=(FONT_UI, 9),
-            bg=self._c("surface"),
-            fg=self._c("text"),
-        ).pack(side="left", padx=(0, 6))
-
+        self._search_scope_map = [
+            ("All Fields", "all"),
+            ("Title", "title"),
+            ("Website", "site_url"),
+            ("Username", "username"),
+            ("Phone", "phone"),
+            ("Email", "email"),
+            ("Category", "category"),
+            ("Tags", "tags"),
+            ("Notes", "notes"),
+        ]
         self._sort_map = [
             ("Newest Updated", "updated_desc"),
             ("Oldest Updated", "updated_asc"),
@@ -1090,17 +1106,78 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
             ("Created Date", "created_desc"),
             ("Favorites First", "favorites"),
         ]
-        self.sort_combo = ttk.Combobox(sort_row, values=[lbl for lbl, _k in self._sort_map], state="readonly")
+
+        controls_grid = tk.Frame(top, bg=self._c("surface"))
+        controls_grid.pack(fill="x", pady=(0, 2))
+        controls_grid.columnconfigure(0, weight=0, minsize=78)
+        controls_grid.columnconfigure(1, weight=1)
+
+        tk.Label(
+            controls_grid,
+            text="Search in:",
+            font=(FONT_UI, 9),
+            bg=self._c("surface"),
+            fg=self._c("text"),
+            anchor="w",
+        ).grid(row=0, column=0, sticky="w", padx=(0, 6), pady=(0, 6))
+        self.search_scope_combo = ttk.Combobox(
+            controls_grid,
+            values=[lbl for lbl, _k in self._search_scope_map],
+            state="readonly",
+        )
+        cur_scope_idx = next((i for i, (_lbl, k) in enumerate(self._search_scope_map) if k == self.search_scope), 0)
+        self.search_scope_combo.current(cur_scope_idx)
+        self.search_scope_combo.grid(row=0, column=1, sticky="ew", pady=(0, 6))
+        self.search_scope_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_search_scope_changed())
+
+        tk.Label(
+            controls_grid,
+            text="Category:",
+            font=(FONT_UI, 9),
+            bg=self._c("surface"),
+            fg=self._c("text"),
+            anchor="w",
+        ).grid(row=1, column=0, sticky="w", padx=(0, 6), pady=(0, 6))
+        self.cat_combo = ttk.Combobox(
+            controls_grid,
+            values=["All Categories"] + self.categories,
+            state="readonly",
+        )
+        self.cat_combo.set(self.filter_category if self.filter_category in self.categories else "All Categories")
+        self.cat_combo.grid(row=1, column=1, sticky="ew", pady=(0, 6))
+        self.cat_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_combo_filter())
+
+        sort_lbl_box = tk.Frame(controls_grid, bg=self._c("surface"))
+        sort_lbl_box.grid(row=2, column=0, sticky="w", padx=(0, 6))
+        sort_icon = self._icon("sort")
+        if sort_icon is not None:
+            si_lbl = tk.Label(sort_lbl_box, image=sort_icon, bg=self._c("surface"))
+            si_lbl._img_ref = sort_icon
+            si_lbl.pack(side="left", padx=(0, 4))
+        tk.Label(
+            sort_lbl_box,
+            text="Sort:",
+            font=(FONT_UI, 9),
+            bg=self._c("surface"),
+            fg=self._c("text"),
+            anchor="w",
+        ).pack(side="left")
+
+        self.sort_combo = ttk.Combobox(
+            controls_grid,
+            values=[lbl for lbl, _k in self._sort_map],
+            state="readonly",
+        )
         cur_sort_idx = next((i for i, (_lbl, k) in enumerate(self._sort_map) if k == self.sort_by), 0)
         self.sort_combo.current(cur_sort_idx)
-        self.sort_combo.pack(side="left", fill="x", expand=True)
+        self.sort_combo.grid(row=2, column=1, sticky="ew")
         self.sort_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_sort_changed())
 
         self.count_lbl = tk.Label(top, text="", font=(FONT_UI, 8, "bold"), bg=self._c("surface"), fg=self._c("muted"), anchor="w")
         self.count_lbl.pack(fill="x", pady=(6, 0))
 
         list_outer = tk.Frame(self.list_pane, bg=self._c("bg"))
-        list_outer.pack(fill="both", expand=True, padx=(8, 2), pady=(6, 8))
+        list_outer.pack(fill="both", expand=True, padx=(8, 4), pady=(6, 8))
 
         self.list_canvas = tk.Canvas(list_outer, bg=self._c("bg"), highlightthickness=0, bd=0)
         list_scroll = ttk.Scrollbar(list_outer, orient="vertical", command=self.list_canvas.yview)
@@ -1110,7 +1187,31 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
             self.listbox_frame,
             list_scroll,
             lambda c: self._enable_mousewheel(c, list_outer),
+            always_show=False,
         )
+
+    def _search_placeholder_for_scope(self) -> str:
+        placeholders = {
+            "all": "Search all fields...",
+            "title": "Search by title...",
+            "site_url": "Search by website...",
+            "username": "Search by username...",
+            "phone": "Search by phone...",
+            "email": "Search by email...",
+            "category": "Search by category...",
+            "tags": "Search by tags...",
+            "notes": "Search by notes...",
+        }
+        return placeholders.get(self.search_scope, "Search all fields...")
+
+    def _on_search_scope_changed(self) -> None:
+        idx = self.search_scope_combo.current()
+        if 0 <= idx < len(self._search_scope_map):
+            self.search_scope = self._search_scope_map[idx][1]
+        if hasattr(self, "search_placeholder_lbl"):
+            self.search_placeholder_lbl.configure(text=self._search_placeholder_for_scope())
+        if hasattr(self, "listbox_frame"):
+            self.refresh_entry_list()
 
     def _on_search_changed(self) -> None:
         has_q = bool(self.search_var.get())
@@ -1129,9 +1230,7 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
 
     def _on_combo_filter(self) -> None:
         cval = self.cat_combo.get()
-        tval = self.tag_combo.get()
         self.filter_category = "all" if cval == "All Categories" else cval
-        self.filter_tag = "all" if tval == "All Tags" else tval
         self.refresh_entry_list()
 
     def _on_sort_changed(self) -> None:
@@ -1150,19 +1249,34 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
                 continue
             if self.filter_category != "all" and item.get("category") != self.filter_category:
                 continue
-            if self.filter_tag != "all" and self.filter_tag not in item.get("tags", []):
-                continue
             if q:
-                blob = " ".join([
-                    item.get("title", ""),
-                    item.get("site_url", ""),
-                    item.get("username", ""),
-                    item.get("email", ""),
-                    item.get("notes", ""),
-                    item.get("category", ""),
-                    " ".join(item.get("tags", [])),
-                ]).lower()
-                if q not in blob:
+                scope = self.search_scope
+                if scope == "tags":
+                    haystack = " ".join(item.get("tags", [])).lower()
+                elif scope == "phone":
+                    phone_val = str(item.get("phone", "") or "")
+                    if item.get("phone_mode") == "same_as_username":
+                        phone_val = f"{phone_val} {item.get('username', '')}"
+                    haystack = phone_val.lower()
+                elif scope == "email":
+                    email_val = str(item.get("email", "") or "")
+                    if item.get("email_mode") == "same_as_username" or item.get("username_is_email"):
+                        email_val = f"{email_val} {item.get('username', '')}"
+                    haystack = email_val.lower()
+                elif scope in ("title", "site_url", "username", "category", "notes"):
+                    haystack = str(item.get(scope, "") or "").lower()
+                else:
+                    haystack = " ".join([
+                        item.get("title", ""),
+                        item.get("site_url", ""),
+                        item.get("username", ""),
+                        item.get("phone", ""),
+                        item.get("email", ""),
+                        item.get("notes", ""),
+                        item.get("category", ""),
+                        " ".join(item.get("tags", [])),
+                    ]).lower()
+                if q not in haystack:
                     continue
             res.append(item)
 
@@ -1202,6 +1316,10 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
 
         if not items:
             tk.Label(self.listbox_frame, text="No matching passwords found.", font=(FONT_UI, 10), bg=self._c("bg"), fg=self._c("muted")).pack(pady=40)
+            self.listbox_frame.update_idletasks()
+            sync_cb = getattr(self.list_canvas, "_sync_scroll_layout", None)
+            if callable(sync_cb):
+                sync_cb()
             return
 
         for item in items:
@@ -1255,6 +1373,11 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
             for widget in (row, badge, text_col, title_lbl, sub_lbl):
                 widget.bind("<Button-1>", lambda _e, eid=item["id"]: self.select_entry(eid))
 
+        self.listbox_frame.update_idletasks()
+        sync_cb = getattr(self.list_canvas, "_sync_scroll_layout", None)
+        if callable(sync_cb):
+            sync_cb()
+
     def select_entry(self, entry_id: str) -> None:
         self.selected_entry_id = entry_id
         self.reveal_password = False
@@ -1265,6 +1388,7 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
         self._secret_val_lbl = None
         self._secret_toggle_btn = None
         self._secret_raw_val = ""
+        self._detail_compact_buttons = False
 
         for w in self.detail_pane.winfo_children():
             w.destroy()
@@ -1282,10 +1406,55 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
             wrap,
             scroll,
             lambda c: self._enable_mousewheel(c, self.detail_pane),
+            always_show=False,
         )
+
+        responsive_btns: List[Tuple[Any, Callable[[bool], str]]] = []
+        dynamic_labels: List[Tuple[Any, int]] = []
 
         head = tk.Frame(wrap, bg=self._c("surface"))
         head.pack(fill="x", pady=(0, 18))
+
+        btns = tk.Frame(head, bg=self._c("surface"))
+        btns.pack(side="right", padx=(8, 0))
+        edit_btn = self._btn(
+            btns,
+            icon_name="edit",
+            text="  Edit",
+            command=lambda: self.open_entry_dialog(entry),
+            anchor="center",
+            compound="left",
+            width=108,
+            font=(FONT_UI, 9, "bold"),
+            bg=self._c("surface_alt"),
+            fg=self._c("text"),
+            relief="flat",
+            padx=8,
+            pady=5,
+            cursor="hand2",
+        )
+        edit_btn.pack(side="left", padx=(0, 6))
+        del_btn = self._btn(
+            btns,
+            icon_name="trash",
+            text="  Delete",
+            command=lambda: self.confirm_delete_entry(entry),
+            anchor="center",
+            compound="left",
+            width=108,
+            font=(FONT_UI, 9, "bold"),
+            bg=self._c("danger"),
+            fg="#FFFFFF",
+            activebackground=self._c("danger"),
+            activeforeground="#FFFFFF",
+            relief="flat",
+            padx=8,
+            pady=5,
+            cursor="hand2",
+        )
+        del_btn.pack(side="left")
+        responsive_btns.append((edit_btn, lambda compact: "" if compact else "  Edit"))
+        responsive_btns.append((del_btn, lambda compact: "" if compact else "  Delete"))
 
         badge = self.logos.create_badge_label(
             head,
@@ -1299,7 +1468,9 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
 
         title_box = tk.Frame(head, bg=self._c("surface"))
         title_box.pack(side="left", fill="x", expand=True)
-        tk.Label(title_box, text=entry["title"], font=(FONT_UI, 17, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w").pack(fill="x")
+        title_lbl = tk.Label(title_box, text=entry["title"], font=(FONT_UI, 17, "bold"), bg=self._c("surface"), fg=self._c("text"), anchor="w", justify="left", wraplength=320)
+        title_lbl.pack(fill="x")
+        dynamic_labels.append((title_lbl, 290))
 
         person_obj = next((p for p in self.people if p["id"] == entry.get("person_id")), None)
         person_name = person_obj["name"] if person_obj else "Me"
@@ -1311,34 +1482,134 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
             av_w._img_ref = detail_av
             av_w.pack(side="left", padx=(0, 6))
         meta_line = f"{person_name}  ·  {entry.get('category', 'General')}  ·  Created: {entry.get('created_at', '')}"
-        tk.Label(meta_row, text=meta_line, font=(FONT_UI, 9), bg=self._c("surface"), fg=self._c("muted"), anchor="w").pack(side="left", fill="x")
+        meta_lbl = tk.Label(meta_row, text=meta_line, font=(FONT_UI, 9), bg=self._c("surface"), fg=self._c("muted"), anchor="w", justify="left", wraplength=320)
+        meta_lbl.pack(side="left", fill="x", expand=True)
+        dynamic_labels.append((meta_lbl, 310))
 
-        btns = tk.Frame(head, bg=self._c("surface"))
-        btns.pack(side="right")
-        self._btn(btns, icon_name="edit", text="  Edit", command=lambda: self.open_entry_dialog(entry), font=(FONT_UI, 9, "bold"), bg=self._c("surface_alt"), fg=self._c("text"), relief="flat", padx=12, pady=6, cursor="hand2").pack(side="left", padx=(0, 6))
-        self._btn(btns, icon_name="trash", text="  Delete", command=lambda: self.confirm_delete_entry(entry), font=(FONT_UI, 9, "bold"), bg=self._c("danger"), fg="#FFFFFF", activebackground=self._c("danger"), activeforeground="#FFFFFF", relief="flat", padx=12, pady=6, cursor="hand2").pack(side="left")
-
-        def field_row(label: str, value: str, secret: bool = False) -> None:
+        def field_row(label: str, value: str, secret: bool = False, is_website: bool = False) -> None:
             box = tk.Frame(wrap, bg=self._c("surface_alt"), padx=16, pady=12)
             box.pack(fill="x", pady=5)
             tk.Label(box, text=label, font=(FONT_UI, 8, "bold"), bg=self._c("surface_alt"), fg=self._c("muted"), anchor="w").pack(fill="x")
             row_inner = tk.Frame(box, bg=self._c("surface_alt"))
             row_inner.pack(fill="x", pady=(4, 0))
-            shown = ("•" * min(len(value), 16)) if (secret and not self.reveal_password) else (value or "—")
-            val_lbl = tk.Label(row_inner, text=shown, font=(FONT_MONO if secret else FONT_UI, 11), bg=self._c("surface_alt"), fg=self._c("text"), anchor="w", wraplength=440, justify="left")
+
+            actions_box = tk.Frame(row_inner, bg=self._c("surface_alt"))
+            actions_box.pack(side="right", padx=(8, 0))
+
+            if secret:
+                if value:
+                    c_btn = self._btn(
+                        actions_box,
+                        icon_name="copy",
+                        text="  Copy",
+                        command=lambda v=value: self.copy_text(v, clear_after=30),
+                        anchor="center",
+                        compound="left",
+                        width=108,
+                        font=(FONT_UI, 9, "bold"),
+                        bg=self._c("surface"),
+                        fg=self._c("text"),
+                        relief="flat",
+                        padx=8,
+                        pady=5,
+                        cursor="hand2",
+                    )
+                    t_btn = self._btn(
+                        actions_box,
+                        icon_name="eye",
+                        text="  " + ("Hide" if self.reveal_password else "Show"),
+                        command=self.toggle_reveal,
+                        anchor="center",
+                        compound="left",
+                        width=108,
+                        font=(FONT_UI, 9, "bold"),
+                        bg=self._c("surface"),
+                        fg=self._c("text"),
+                        relief="flat",
+                        padx=8,
+                        pady=5,
+                        cursor="hand2",
+                    )
+                    t_btn.pack(side="left", padx=(0, 6))
+                    c_btn.pack(side="left")
+                    self._secret_toggle_btn = t_btn
+                    responsive_btns.append((t_btn, lambda compact: "" if compact else ("  " + ("Hide" if self.reveal_password else "Show"))))
+                    responsive_btns.append((c_btn, lambda compact: "" if compact else "  Copy"))
+                shown = ("•" * min(len(value), 16)) if (value and not self.reveal_password) else (value or "—")
+            else:
+                if is_website and value:
+                    o_btn = self._btn(
+                        actions_box,
+                        icon_name="external_link",
+                        text="  Open Link",
+                        command=lambda u=value: self._open_website_url(u),
+                        anchor="center",
+                        compound="left",
+                        width=108,
+                        font=(FONT_UI, 9, "bold"),
+                        bg=self._c("surface"),
+                        fg=self._c("text"),
+                        relief="flat",
+                        padx=8,
+                        pady=5,
+                        cursor="hand2",
+                    )
+                    o_btn.pack(side="left", padx=(0, 6))
+                    responsive_btns.append((o_btn, lambda compact: "" if compact else "  Open Link"))
+                if value:
+                    c_btn = self._btn(
+                        actions_box,
+                        icon_name="copy",
+                        text="  Copy",
+                        command=lambda v=value: self.copy_text(v, clear_after=0),
+                        anchor="center",
+                        compound="left",
+                        width=108,
+                        font=(FONT_UI, 9, "bold"),
+                        bg=self._c("surface"),
+                        fg=self._c("text"),
+                        relief="flat",
+                        padx=8,
+                        pady=5,
+                        cursor="hand2",
+                    )
+                    c_btn.pack(side="left")
+                    responsive_btns.append((c_btn, lambda compact: "" if compact else "  Copy"))
+                shown = value or "—"
+
+            val_lbl = tk.Label(
+                row_inner,
+                text=shown,
+                font=(FONT_MONO if secret else FONT_UI, 11),
+                bg=self._c("surface_alt"),
+                fg=self._c("text"),
+                anchor="w",
+                wraplength=360,
+                justify="left",
+            )
             val_lbl.pack(side="left", fill="x", expand=True)
+            dynamic_labels.append((val_lbl, 240))
             if secret:
                 self._secret_val_lbl = val_lbl
                 self._secret_raw_val = value
-                t_btn = self._btn(row_inner, icon_name="eye", text="  " + ("Hide" if self.reveal_password else "Show"), command=self.toggle_reveal, font=(FONT_UI, 9), bg=self._c("surface"), fg=self._c("text"), relief="flat", padx=10, pady=4, cursor="hand2")
-                t_btn.pack(side="right", padx=(6, 0))
-                self._secret_toggle_btn = t_btn
-            if value:
-                self._btn(row_inner, icon_name="copy", text="  Copy", command=lambda v=value, is_sec=secret: self.copy_text(v, clear_after=30 if is_sec else 0), font=(FONT_UI, 9, "bold"), bg=self._c("surface"), fg=self._c("text"), relief="flat", padx=10, pady=4, cursor="hand2").pack(side="right")
 
-        field_row("Website", entry.get("site_url", ""))
-        field_row("Username" + (" (Same as Email)" if entry.get("username_is_email") else ""), entry.get("username", ""))
-        if not entry.get("username_is_email"):
+        field_row("Website", entry.get("site_url", ""), is_website=True)
+        phone_mode = entry.get("phone_mode") or ("custom" if str(entry.get("phone") or "").strip() else "none")
+        email_mode = entry.get("email_mode") or (
+            "same_as_username"
+            if entry.get("username_is_email")
+            else ("custom" if str(entry.get("email") or "").strip() else "none")
+        )
+        same_notes = []
+        if phone_mode == "same_as_username":
+            same_notes.append("Same as Phone")
+        if email_mode == "same_as_username":
+            same_notes.append("Same as Email")
+        uname_label = f"Username ({' & '.join(same_notes)})" if same_notes else "Username"
+        field_row(uname_label, entry.get("username", ""))
+        if phone_mode == "custom":
+            field_row("Phone Number", entry.get("phone", ""))
+        if email_mode == "custom":
             field_row("Email", entry.get("email", ""))
         field_row("Password", entry.get("password", ""), secret=True)
         if entry.get("tags"):
@@ -1346,14 +1617,151 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
         if entry.get("notes"):
             field_row("Notes", entry["notes"])
 
+        def _sync_detail_responsive(_event: Any = None) -> None:
+            if not canvas.winfo_exists():
+                return
+            avail = canvas.winfo_width()
+            if avail < 50:
+                return
+            compact = avail < 560
+            self._detail_compact_buttons = compact
+            for btn_w, label_fn in responsive_btns:
+                if btn_w.winfo_exists():
+                    btn_w.configure(
+                        text=label_fn(compact),
+                        compound="center" if compact else "left",
+                        width=34 if compact else 108,
+                        padx=4 if compact else 8,
+                    )
+            for lbl_w, reserve in dynamic_labels:
+                if lbl_w.winfo_exists():
+                    eff_res = max(120, reserve - (95 if compact else 0))
+                    lbl_w.configure(wraplength=max(140, avail - eff_res))
+            wrap.update_idletasks()
+            sync_cb = getattr(canvas, "_sync_scroll_layout", None)
+            if callable(sync_cb):
+                sync_cb()
+
+        canvas.bind("<Configure>", _sync_detail_responsive, add="+")
+        wrap.update_idletasks()
+        self.after_idle(_sync_detail_responsive)
+
+    def _open_website_url(self, raw_url: str) -> None:
+        try:
+            safe_url = VaultTransferService.sanitize_open_url(raw_url)
+        except ValueError as exc:
+            messagebox.showwarning("Invalid URL", str(exc), parent=self)
+            return
+        try:
+            webbrowser.open(safe_url, new=2)
+        except Exception as exc:
+            messagebox.showerror("Open Link Failed", str(exc), parent=self)
+
+    def _hide_toast(self) -> None:
+        if self._toast_anim_job is not None:
+            try:
+                self.after_cancel(self._toast_anim_job)
+            except Exception:
+                pass
+            self._toast_anim_job = None
+        if self._toast_job is not None:
+            try:
+                self.after_cancel(self._toast_job)
+            except Exception:
+                pass
+            self._toast_job = None
+        if self._toast_win is not None:
+            try:
+                if self._toast_win.winfo_exists():
+                    self._toast_win.destroy()
+            except Exception:
+                pass
+            self._toast_win = None
+
+    def show_toast(self, message: str, parent: Optional[Any] = None, duration_ms: int = 1600) -> None:
+        self._hide_toast()
+        host = parent if (parent is not None and parent.winfo_exists()) else self
+        try:
+            toast = tk.Toplevel(host)
+            toast.overrideredirect(True)
+            toast.attributes("-topmost", True)
+            bg_col = self._c("primary")
+            fg_col = self._c("primary_fg")
+            frame = tk.Frame(
+                toast,
+                bg=bg_col,
+                highlightbackground=self._c("border"),
+                highlightthickness=1,
+                padx=14,
+                pady=8,
+            )
+            frame.pack()
+            chk = self._icon("check")
+            if chk is not None:
+                ic_lbl = tk.Label(frame, image=chk, bg=bg_col, bd=0)
+                ic_lbl._img_ref = chk
+                ic_lbl.pack(side="left", padx=(0, 8))
+            lbl = tk.Label(
+                frame,
+                text=message,
+                font=(FONT_UI, 9, "bold"),
+                bg=bg_col,
+                fg=fg_col,
+            )
+            lbl.pack(side="left")
+
+            for w in (toast, frame, lbl):
+                w.bind("<Button-1>", lambda _e: self._hide_toast())
+
+            toast.update_idletasks()
+            tw = toast.winfo_reqwidth()
+            th = toast.winfo_reqheight()
+            host.update_idletasks()
+            hx = host.winfo_rootx()
+            hy = host.winfo_rooty()
+            hw = host.winfo_width()
+            hh = host.winfo_height()
+            x = hx + max(12, (hw - tw) // 2)
+            target_y = hy + max(12, hh - th - 26)
+            start_y = min(hy + hh - 4, target_y + 28)
+
+            self._toast_win = toast
+            steps = 10
+
+            def _animate_in(step_idx: int) -> None:
+                if not toast.winfo_exists():
+                    self._toast_anim_job = None
+                    return
+                t = step_idx / steps
+                eased = 1.0 - (1.0 - t) ** 3
+                cur_y = int(round(start_y + (target_y - start_y) * eased))
+                toast.geometry(f"{tw}x{th}+{x}+{cur_y}")
+                if step_idx < steps:
+                    self._toast_anim_job = self.after(14, lambda: _animate_in(step_idx + 1))
+                else:
+                    self._toast_anim_job = None
+
+            _animate_in(0)
+            self._toast_job = self.after(duration_ms, self._hide_toast)
+        except Exception:
+            self._toast_win = None
+            self._toast_job = None
+            self._toast_anim_job = None
+
     def toggle_reveal(self) -> None:
         self.reveal_password = not self.reveal_password
         if self._secret_val_lbl is not None and self._secret_val_lbl.winfo_exists():
             val = self._secret_raw_val
-            shown = ("•" * min(len(val), 16)) if not self.reveal_password else (val or "—")
+            shown = ("•" * min(len(val), 16)) if (val and not self.reveal_password) else (val or "—")
             self._secret_val_lbl.configure(text=shown)
         if self._secret_toggle_btn is not None and self._secret_toggle_btn.winfo_exists():
-            self._secret_toggle_btn.configure(text="  " + ("Hide" if self.reveal_password else "Show"))
+            compact = self._detail_compact_buttons
+            txt = "" if compact else ("  " + ("Hide" if self.reveal_password else "Show"))
+            self._secret_toggle_btn.configure(
+                text=txt,
+                compound="center" if compact else "left",
+                width=34 if compact else 108,
+            )
 
     def copy_text(self, value: str, clear_after: int = 0, parent: Optional[Any] = None) -> None:
         if not value:
@@ -1381,8 +1789,8 @@ class PassVaultApp(VaultEntryDialogsMixin, VaultSecurityDialogsMixin, _TK_BASE):
             self._clipboard_clear_job = self.after(clear_after * 1000, _wipe)
         else:
             self._last_copied_secret = ""
-        msg = f"Copied to clipboard (auto-clears in {clear_after}s)." if clear_after > 0 else "Copied to clipboard."
-        messagebox.showinfo("Copied", msg, parent=parent or self)
+        msg = f"Copied to clipboard (auto-clears in {clear_after}s)" if clear_after > 0 else "Copied to clipboard"
+        self.show_toast(msg, parent=parent or self)
 
     def confirm_delete_entry(self, entry: Dict[str, Any]) -> None:
         if messagebox.askyesno("Confirm Deletion", f"Are you sure you want to delete '{entry['title']}'?", parent=self):

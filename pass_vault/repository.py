@@ -343,8 +343,29 @@ class VaultRepository:
         row = self.conn.execute("SELECT id FROM people ORDER BY id ASC LIMIT 1").fetchone()
         return str(row["id"]) if row else "1"
 
+    @staticmethod
+    def _resolve_email_mode(entry: Dict[str, Any]) -> str:
+        raw_mode = str(entry.get("email_mode") or "").strip().lower()
+        if raw_mode in ("none", "same_as_username", "custom"):
+            return raw_mode
+        if bool(entry.get("username_is_email", False)):
+            return "same_as_username"
+        if str(entry.get("email") or "").strip():
+            return "custom"
+        return "none"
+
+    @staticmethod
+    def _resolve_phone_mode(entry: Dict[str, Any]) -> str:
+        raw_mode = str(entry.get("phone_mode") or "").strip().lower()
+        if raw_mode in ("none", "same_as_username", "custom"):
+            return raw_mode
+        if str(entry.get("phone") or "").strip():
+            return "custom"
+        return "none"
+
+    @classmethod
     def _build_entry_blob_payload(
-        self,
+        cls,
         entry: Dict[str, Any],
         chosen_cat: str,
         default_person_id: str,
@@ -356,8 +377,10 @@ class VaultRepository:
         site_url = str(entry.get("site_url", "")).strip()
         logo_key = str(entry.get("logo_key") or "").strip() or ImageValidator.match_logo_key(site_url, title, custom_logos)
         username = str(entry.get("username", "")).strip()
-        username_is_email = bool(entry.get("username_is_email", False))
-        email = "" if username_is_email else str(entry.get("email", "")).strip()
+        phone_mode = cls._resolve_phone_mode(entry)
+        phone = str(entry.get("phone", "")).strip() if phone_mode == "custom" else ""
+        email_mode = cls._resolve_email_mode(entry)
+        email = str(entry.get("email", "")).strip() if email_mode == "custom" else ""
         notes = str(entry.get("notes", "")).strip()
         tags = [str(t).strip() for t in (entry.get("tags") or []) if str(t).strip()]
         is_favorite = bool(entry.get("is_favorite", False))
@@ -365,19 +388,22 @@ class VaultRepository:
 
         payload: Dict[str, Any] = {
             "title": title,
-            "password": str(entry.get("password", "")),
+            "password": str(entry.get("password") or ""),
             "category": chosen_cat,
             "person_id": person_id,
             "logo_key": logo_key,
+            "email_mode": email_mode,
         }
+        if phone_mode != "none":
+            payload["phone_mode"] = phone_mode
         if site_url:
             payload["site_url"] = site_url
         if custom_file:
             payload["custom_logo_file"] = custom_file
         if username:
             payload["username"] = username
-        if username_is_email:
-            payload["username_is_email"] = True
+        if phone:
+            payload["phone"] = phone
         if email:
             payload["email"] = email
         if notes:
@@ -965,6 +991,47 @@ class VaultRepository:
             self.conn.commit()
         return lid
 
+    def update_custom_logo(
+        self,
+        logo_id: str,
+        label: str,
+        domain: str,
+        mime_type: str = "",
+        data_b64: str = "",
+    ) -> None:
+        clean_label = label.strip()
+        if not clean_label:
+            raise ValueError("Logo name is required.")
+        if data_b64 and mime_type not in ALLOWED_IMAGE_MIMES:
+            raise ValueError("Only PNG, JPG, JPEG, and GIF formats are allowed.")
+        db_lid = self._db_id(logo_id)
+        old_file_to_delete = ""
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT id, file_name FROM custom_logos WHERE id = ?",
+                (db_lid,),
+            ).fetchone()
+            if not row:
+                raise ValueError("Selected custom logo does not exist.")
+            old_file = row["file_name"] or ""
+            new_file = old_file
+            if data_b64:
+                new_file = ImageValidator.save_logo_file(
+                    data_b64,
+                    mime_type,
+                    f"default_{db_lid}_{secrets.token_hex(3)}",
+                    logos_dir=self.logos_dir,
+                )
+                if old_file and old_file != new_file:
+                    old_file_to_delete = old_file
+            self.conn.execute(
+                "UPDATE custom_logos SET label = ?, domain = ?, file_name = ? WHERE id = ?",
+                (clean_label, domain.strip().lower(), new_file, db_lid),
+            )
+            self.conn.commit()
+        if old_file_to_delete:
+            ImageValidator.delete_logo_file(old_file_to_delete, logos_dir=self.logos_dir)
+
     def delete_custom_logo(self, logo_id: str, dek: bytes) -> None:
         key_ref = f"custom:{logo_id}"
         db_lid = self._db_id(logo_id)
@@ -1108,11 +1175,14 @@ class VaultRepository:
             data.setdefault("logo_key", "globe")
             data.setdefault("custom_logo_file", "")
             data.setdefault("username", "")
-            data.setdefault("username_is_email", False)
-            if data["username_is_email"]:
-                data["email"] = data["username"]
-            else:
-                data.setdefault("email", "")
+            data["password"] = str(data.get("password") or "")
+            phone_mode = self._resolve_phone_mode(data)
+            data["phone_mode"] = phone_mode
+            data["phone"] = str(data.get("phone") or "") if phone_mode == "custom" else ""
+            email_mode = self._resolve_email_mode(data)
+            data["email_mode"] = email_mode
+            data["username_is_email"] = email_mode == "same_as_username"
+            data["email"] = str(data.get("email") or "") if email_mode == "custom" else ""
             data.setdefault("notes", "")
             data.setdefault("tags", [])
             data.setdefault("is_favorite", False)

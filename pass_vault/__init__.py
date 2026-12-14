@@ -22,6 +22,7 @@ from .security import HAS_CRYPTOGRAPHY, SecurityService, VaultCrypto
 from .strength_bar import PasswordStrengthBar
 from .theme import APP_VERSION, FONT_MONO, FONT_UI, THEMES, ThemeManager
 from .theme_switch import ThemeSwitchWidget
+from .transfer_service import VaultTransferService
 from .windows_auth import WindowsAuthService, WindowsSecurity
 
 __all__ = [
@@ -54,6 +55,7 @@ __all__ = [
     "RecoveryEmailService",
     "VaultRepository",
     "VaultDatabase",
+    "VaultTransferService",
     "PasswordGeneratorService",
     "IconLibrary",
     "LogoRenderer",
