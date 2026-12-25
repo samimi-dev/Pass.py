@@ -3,6 +3,7 @@ __pycache__/
 *$py.class
 build/
 dist/
+docs/
 *.spec
 vault_data/
 *.db
